@@ -277,7 +277,7 @@ FGameplayAbilitySpecHandle UNinjaGASAbilitySystemComponent::GiveAbilityFromClass
 bool UNinjaGASAbilitySystemComponent::TryBatchActivateAbility(const FGameplayAbilitySpecHandle AbilityHandle, const bool bEndAbilityImmediately)
 {
 	bool bAbilityActivated = false;
-	if (AbilityHandle.IsValid())
+	if (!AbilityHandle.IsValid())
 	{
 		GAS_LOG(Warning, "Ability handle is invalid!");
 		return bAbilityActivated;
@@ -286,7 +286,7 @@ bool UNinjaGASAbilitySystemComponent::TryBatchActivateAbility(const FGameplayAbi
 	FScopedServerAbilityRPCBatcher Batch(this, AbilityHandle);
 	bAbilityActivated = TryActivateAbility(AbilityHandle, true);
 
-	if (!bEndAbilityImmediately)
+	if (bEndAbilityImmediately)
 	{
 		const FGameplayAbilitySpec* AbilitySpec = FindAbilitySpecFromHandle(AbilityHandle);
 		if (AbilitySpec != nullptr)
