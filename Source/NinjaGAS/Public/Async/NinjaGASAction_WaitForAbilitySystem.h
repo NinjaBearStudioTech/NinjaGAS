@@ -69,19 +69,16 @@ protected:
 	 */
 	virtual void SetTimerParameters(float InCheckInterval, float InMaxWait = 2.f);	
 
-	/**
-	 * Accumulates the Elapsed time based on the current timer settings.
-	 * Cancels the Action if the elapsed time exceeds the maximum wait.
-	 */
-	void AccumulateElapsedTime();
+	/** Stops polling and releases the action after a terminal result. */
+	void FinishWaiting();
 	
 private:
 
 	/** How long this action waits to check for the desired object. */
 	float CheckInterval = 0.f;
 
-	/** Time since the search started. */
-	float ElapsedTime = 0.f;
+	/** World time when the first check was made. */
+	float StartTime = 0.f;
 	
 	/** Maximum wait time. */
 	float MaxWait = 2.f;
@@ -94,5 +91,7 @@ private:
 	
 	/** Handle for the Ability System Component lookup. */
 	FTimerHandle LookupHandle;
+	bool bStarted = false;
+	bool bFinished = false;
 	
 };

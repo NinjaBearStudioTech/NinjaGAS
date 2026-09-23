@@ -5,6 +5,7 @@
 #include "AbilitySystemGlobals.h"
 #include "TimerManager.h"
 #include "UnrealEngine.h"
+#include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "UObject/Package.h"
 
@@ -31,47 +32,73 @@ UNinjaGASAction_WaitForAbilitySystem* UNinjaGASAction_WaitForAbilitySystem::Crea
 
 UWorld* UNinjaGASAction_WaitForAbilitySystem::GetWorld() const
 {
-	if (WorldPtr.IsValid() && WorldPtr->IsValidLowLevelFast())
-	{
-		return WorldPtr.Get();
-	}
-
-	return nullptr;
+	return WorldPtr.Get();
 }
 
 void UNinjaGASAction_WaitForAbilitySystem::Activate()
 {
+	if (bFinished)
+	{
+		return;
+	}
+
 	const AActor* AbilityOwner = GetAbilityOwner();
-	if (!IsValid(AbilityOwner))
+	const UWorld* World = GetWorld();
+	
+	if (!IsValid(AbilityOwner) || !IsValid(World))
 	{
 		Cancel();
 		return;
 	}
 
-	const UAbilitySystemComponent* AbilityComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(AbilityOwner);
-	if (IsValid(AbilityComponent) && !AbilityComponent->GetAvatarActor()->IsA<APlayerState>())
+	if (!bStarted)
 	{
-		OnCompleted.Broadcast();
-		Cancel();
+		bStarted = true;
+		StartTime = World->GetTimeSeconds();
 	}
-	else
+
+	const UAbilitySystemComponent* AbilityComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(AbilityOwner);
+	const AActor* Avatar = IsValid(AbilityComponent) ? AbilityComponent->GetAvatarActor() : nullptr;
+	if (IsValid(Avatar) && !Avatar->IsA<APlayerState>())
 	{
-		AccumulateElapsedTime();
+		bFinished = true;
+		OnCompleted.Broadcast();
+		FinishWaiting();
+	}
+	else if (World->GetTimeSeconds() - StartTime >= MaxWait)
+	{
+		bFinished = true;
+		OnTimedOut.Broadcast();
+		FinishWaiting();
+	}
+	else if (!LookupHandle.IsValid())
+	{
+		World->GetTimerManager().SetTimer(LookupHandle, this, &ThisClass::Activate, CheckInterval, true);
 	}
 }
 
 void UNinjaGASAction_WaitForAbilitySystem::Cancel()
 {
-	Super::Cancel();
-
-	OnCancelled.Broadcast();
-	
-	const UWorld* World = GetWorld();
-	if(LookupHandle.IsValid() && IsValid(World))
+	if (bFinished)
 	{
-		FTimerManager& TimerManager = World->GetTimerManager();
-		TimerManager.ClearTimer(LookupHandle);
+		return;
 	}
+
+	bFinished = true;
+	OnCancelled.Broadcast();
+	FinishWaiting();
+}
+
+void UNinjaGASAction_WaitForAbilitySystem::FinishWaiting()
+{
+	const UWorld* World = GetWorld();
+	if (IsValid(World) && LookupHandle.IsValid())
+	{
+		World->GetTimerManager().ClearTimer(LookupHandle);
+	}
+	
+	LookupHandle.Invalidate();
+	SetReadyToDestroy();
 }
 
 AActor* UNinjaGASAction_WaitForAbilitySystem::GetAbilityOwner() const
@@ -86,16 +113,6 @@ void UNinjaGASAction_WaitForAbilitySystem::SetWorld(UWorld* World)
 
 void UNinjaGASAction_WaitForAbilitySystem::SetTimerParameters(const float InCheckInterval, const float InMaxWait)
 {
-	CheckInterval = InCheckInterval;
-	MaxWait = InMaxWait;
-}
-
-void UNinjaGASAction_WaitForAbilitySystem::AccumulateElapsedTime()
-{
-	ElapsedTime += CheckInterval;
-	if (ElapsedTime > MaxWait)
-	{
-		OnTimedOut.Broadcast();
-		Cancel();
-	}
+	CheckInterval = FMath::Max(InCheckInterval, 0.01f);
+	MaxWait = FMath::Max(InMaxWait, 0.f);
 }

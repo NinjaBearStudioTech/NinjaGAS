@@ -30,26 +30,41 @@ UNinjaGASAction_WaitForAbilityEnd* UNinjaGASAction_WaitForAbilityEnd::CreateActi
 
 void UNinjaGASAction_WaitForAbilityEnd::Activate()
 {
+	if (bFinished || AbilityEndedDelegateHandle.IsValid())
+	{
+		return;
+	}
+
 	if (AbilitySystemPtr.IsValid())
 	{
 		AbilityEndedDelegateHandle = AbilitySystemPtr->OnAbilityEnded.AddUObject(this, &ThisClass::HandleAbilityEnded);
+	}
+	else
+	{
+		bFinished = true;
+		SetReadyToDestroy();
 	}
 }
 
 void UNinjaGASAction_WaitForAbilityEnd::BeginDestroy()
 {
+	UnbindFromAbilitySystem();
+	Super::BeginDestroy();
+}
+
+void UNinjaGASAction_WaitForAbilityEnd::UnbindFromAbilitySystem()
+{
 	if (AbilityEndedDelegateHandle.IsValid() && AbilitySystemPtr.IsValid())
 	{
 		AbilitySystemPtr->OnAbilityEnded.Remove(AbilityEndedDelegateHandle);
-		AbilityEndedDelegateHandle.Reset();
 	}
-	
-	Super::BeginDestroy();
+	AbilityEndedDelegateHandle.Reset();
+	AbilitySystemPtr.Reset();
 }
 
 void UNinjaGASAction_WaitForAbilityEnd::HandleAbilityEnded(const FAbilityEndedData& AbilityEndedData)
 {
-	if (AbilitySystemPtr.IsValid())
+	if (!bFinished && AbilitySystemPtr.IsValid() && IsValid(AbilityEndedData.AbilityThatEnded))
 	{
 		FGameplayTagContainer AbilityThatEndedTags;
 		AbilityThatEndedTags.AppendTags(AbilityEndedData.AbilityThatEnded->GetAssetTags());
@@ -57,7 +72,10 @@ void UNinjaGASAction_WaitForAbilityEnd::HandleAbilityEnded(const FAbilityEndedDa
 		if (AbilityThatEndedTags.MatchesQuery(AbilityCriteria))
 		{
 			const bool bWasCancelled = AbilityEndedData.bWasCancelled;
-			OnAbilityEnded.Broadcast(bWasCancelled);	
+			bFinished = true;
+			UnbindFromAbilitySystem();
+			OnAbilityEnded.Broadcast(bWasCancelled);
+			SetReadyToDestroy();
 		}
 	}
 }

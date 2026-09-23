@@ -41,6 +41,7 @@ protected:
 
 	/** Receives an ability that ended and checks if the criteria matches. */
 	virtual void HandleAbilityEnded(const FAbilityEndedData& AbilityEndedData);
+	void UnbindFromAbilitySystem();
 	
 private:
 
@@ -52,5 +53,6 @@ private:
 
 	/** Criteria used to match the ability; */
 	FGameplayTagQuery AbilityCriteria = FGameplayTagQuery::EmptyQuery;
+	bool bFinished = false;
 	
 };
