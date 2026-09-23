@@ -47,15 +47,14 @@ void UNinjaGASAbilitySystemComponent::InitAbilityActorInfo(AActor* InOwnerActor,
 	const bool bAvatarHasChanged = AbilityActorInfo  && AbilityActorInfo->AvatarActor != InAvatarActor && InAvatarActor != nullptr;
 	
 	Super::InitAbilityActorInfo(InOwnerActor, InAvatarActor);
-	InitializeDefaultsFromOwner(InOwnerActor);
+	if (bAvatarHasChanged && bResetStateWhenAvatarChanges)
+	{
+		ResetAbilitySystemComponent();
+	}
 
+	InitializeDefaultsFromOwner(InOwnerActor);
 	if (bAvatarHasChanged)
 	{
-		if (bResetStateWhenAvatarChanges)
-		{
-			ResetAbilitySystemComponent();	
-		}
-
 		InitializeDefaultsFromAvatar(InAvatarActor);
 		OnAbilitySystemAvatarChanged.Broadcast(InAvatarActor);
 	}
@@ -356,13 +355,24 @@ void UNinjaGASAbilitySystemComponent::AbilitySpecInputPressed(FGameplayAbilitySp
 	// As done by Lyra, use a replicated event instead of replicating the input directly.
 	if (Spec.IsActive())
 	{
-		TArray<UGameplayAbility*> Instances = Spec.GetAbilityInstances();
-
-		const FGameplayAbilityActivationInfo& ActivationInfo = Instances.Last()->GetCurrentActivationInfoRef();
-		const FPredictionKey OriginalPredictionKey = ActivationInfo.GetActivationPredictionKey();
-
-		// Invoke the replication event, providing a valid Prediction Key.
-		InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputPressed, Spec.Handle, OriginalPredictionKey);
+		if (Spec.Ability && Spec.Ability->GetInstancingPolicy() == EGameplayAbilityInstancingPolicy::NonInstanced)
+		{
+			PRAGMA_DISABLE_DEPRECATION_WARNINGS
+			const FPredictionKey PredictionKey = Spec.ActivationInfo.GetActivationPredictionKey();
+			PRAGMA_ENABLE_DEPRECATION_WARNINGS
+			InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputPressed, Spec.Handle, PredictionKey);
+		}
+		else
+		{
+			for (UGameplayAbility* Instance : Spec.GetAbilityInstances())
+			{
+				if (IsValid(Instance))
+				{
+					const FPredictionKey PredictionKey = Instance->GetCurrentActivationInfoRef().GetActivationPredictionKey();
+					InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputPressed, Spec.Handle, PredictionKey);
+				}
+			}
+		}
 	}
 }
 
@@ -373,13 +383,24 @@ void UNinjaGASAbilitySystemComponent::AbilitySpecInputReleased(FGameplayAbilityS
 	// As done by Lyra, use a replicated event instead of replicating the input directly.
 	if (Spec.IsActive())
 	{
-		TArray<UGameplayAbility*> Instances = Spec.GetAbilityInstances();
-		
-		const FGameplayAbilityActivationInfo& ActivationInfo = Instances.Last()->GetCurrentActivationInfoRef();
-		const FPredictionKey OriginalPredictionKey = ActivationInfo.GetActivationPredictionKey();
-
-		// Invoke the replication event, providing a valid Prediction Key.
-		InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Spec.Handle, OriginalPredictionKey);
+		if (Spec.Ability && Spec.Ability->GetInstancingPolicy() == EGameplayAbilityInstancingPolicy::NonInstanced)
+		{
+			PRAGMA_DISABLE_DEPRECATION_WARNINGS
+			const FPredictionKey PredictionKey = Spec.ActivationInfo.GetActivationPredictionKey();
+			PRAGMA_ENABLE_DEPRECATION_WARNINGS
+			InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Spec.Handle, PredictionKey);
+		}
+		else
+		{
+			for (UGameplayAbility* Instance : Spec.GetAbilityInstances())
+			{
+				if (IsValid(Instance))
+				{
+					const FPredictionKey PredictionKey = Instance->GetCurrentActivationInfoRef().GetActivationPredictionKey();
+					InvokeReplicatedEvent(EAbilityGenericReplicatedEvent::InputReleased, Spec.Handle, PredictionKey);
+				}
+			}
+		}
 	}
 }
 
