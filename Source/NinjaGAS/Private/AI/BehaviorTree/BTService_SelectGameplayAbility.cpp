@@ -3,6 +3,7 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
+#include "AIController.h"
 #include "Abilities/GameplayAbility.h"
 #include "BehaviorTree/BlackboardComponent.h"
 
@@ -31,38 +32,35 @@ void UBTService_SelectGameplayAbility::OnBecomeRelevant(UBehaviorTreeComponent& 
 {
 	Super::OnBecomeRelevant(OwnerComp, NodeMemory);
 	UBlackboardComponent* MyBlackboard = OwnerComp.GetBlackboardComponent();
-	
-	if (Abilities.IsEmpty())
+	if (!IsValid(MyBlackboard))
 	{
 		return;
 	}
 
-	TSubclassOf<UGameplayAbility> AbilityClass;
-	if (Abilities.Num() == 1)
+	TArray<TSubclassOf<UGameplayAbility>> AvailableAbilities;
+	for (const TSubclassOf<UGameplayAbility>& AbilityClass : Abilities)
 	{
-		AbilityClass = Abilities[0]; 
-	}
-	else
-	{
-		static constexpr int32 MaxAttempts = 5;
-		for (int32 Idx = 0; Idx < MaxAttempts; ++Idx)
+		if (CanBeActivated(OwnerComp, AbilityClass))
 		{
-			const int32 RandomIdx = FMath::RandRange(0, Abilities.Num() - 1);
-			AbilityClass = Abilities[RandomIdx];
-
-			if (CanBeActivated(OwnerComp, AbilityClass))
-			{
-				break;
-			}
+			AvailableAbilities.Add(AbilityClass);
 		}
 	}
 
+	if (AvailableAbilities.IsEmpty())
+	{
+		MyBlackboard->ClearValue(AbilityClassKey.GetSelectedKeyID());
+		return;
+	}
+
+	const TSubclassOf<UGameplayAbility> AbilityClass = AvailableAbilities[FMath::RandRange(0, AvailableAbilities.Num() - 1)];
 	MyBlackboard->SetValueAsClass(AbilityClassKey.SelectedKeyName, AbilityClass);	
 }
 
 bool UBTService_SelectGameplayAbility::CanBeActivated(const UBehaviorTreeComponent& OwnerComp, const TSubclassOf<UGameplayAbility>& AbilityClass)
 {
-	const UAbilitySystemComponent* AbilityComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(OwnerComp.GetOwner());
+	const AAIController* BotController = OwnerComp.GetAIOwner();
+	const UAbilitySystemComponent* AbilityComponent = IsValid(BotController)
+		? UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(BotController->GetPawn()) : nullptr;
 	if (!IsValid(AbilityComponent))
 	{
 		return false;
@@ -76,5 +74,5 @@ bool UBTService_SelectGameplayAbility::CanBeActivated(const UBehaviorTreeCompone
 
 	const FGameplayAbilityActorInfo* ActorInfo = AbilityComponent->AbilityActorInfo.Get();
 	const UGameplayAbility* Ability = Spec->GetPrimaryInstance() ? Spec->GetPrimaryInstance() : Spec->Ability.Get();
-	return Ability && Ability->CheckCost(Spec->Handle, ActorInfo) && Ability->CheckCooldown(Spec->Handle, ActorInfo);
+	return Ability && ActorInfo && Ability->CanActivateAbility(Spec->Handle, ActorInfo);
 }

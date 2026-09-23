@@ -10,7 +10,7 @@
 UBTService_UpdateAttributes::UBTService_UpdateAttributes()
 {
     bNotifyBecomeRelevant = true;
-    bNotifyTick = false;
+	bNotifyTick = true;
 	bNotifyCeaseRelevant = true;
     NodeName = "Update Attributes";
     Interval = 1.0f;
@@ -35,11 +35,19 @@ void UBTService_UpdateAttributes::InitializeFromAsset(UBehaviorTree& Asset)
 
 void UBTService_UpdateAttributes::InitializeMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryInit::Type InitType) const
 {
-	FUpdateAttributesMemory* MyMemory = CastInstanceNodeMemory<FUpdateAttributesMemory>(NodeMemory);
+	FUpdateAttributesMemory* MyMemory = InitializeNodeMemory<FUpdateAttributesMemory>(NodeMemory, InitType);
 	check(MyMemory);
 
 	const int32 MappingsSize = AttributeMappings.Num();
 	MyMemory->AttributeDelegateHandles.Reserve(MappingsSize);
+}
+
+void UBTService_UpdateAttributes::CleanupMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryClear::Type CleanupType) const
+{
+	FUpdateAttributesMemory* MyMemory = CastInstanceNodeMemory<FUpdateAttributesMemory>(NodeMemory);
+	check(MyMemory);
+	UnbindFromAttributes(*MyMemory);
+	CleanupNodeMemory<FUpdateAttributesMemory>(NodeMemory, CleanupType);
 }
 
 void UBTService_UpdateAttributes::OnBecomeRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
@@ -68,19 +76,20 @@ void UBTService_UpdateAttributes::OnCeaseRelevant(UBehaviorTreeComponent& OwnerC
 {
 	FUpdateAttributesMemory* MyMemory = CastInstanceNodeMemory<FUpdateAttributesMemory>(NodeMemory);
 	check(MyMemory);
-	
-	const APawn* Pawn = OwnerComp.GetAIOwner()->GetPawn();
-	UAbilitySystemComponent* AbilitySystemComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Pawn);
+	UnbindFromAttributes(*MyMemory);
+}
 
-	if (IsValid(AbilitySystemComponent))
+void UBTService_UpdateAttributes::UnbindFromAttributes(FUpdateAttributesMemory& Memory)
+{
+	if (UAbilitySystemComponent* AbilitySystemComponent = Memory.AbilitySystemComponent.Get())
 	{
-		for (auto It = MyMemory->AttributeDelegateHandles.CreateIterator(); It; ++It)
+		for (const TPair<FGameplayAttribute, FDelegateHandle>& Pair : Memory.AttributeDelegateHandles)
 		{
-			const FGameplayAttribute Attribute = It->Key;
-			AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Attribute).Remove(It->Value);
-			It.RemoveCurrent();
+			AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Pair.Key).Remove(Pair.Value);
 		}
 	}
+	Memory.AttributeDelegateHandles.Empty();
+	Memory.AbilitySystemComponent.Reset();
 }
 
 uint16 UBTService_UpdateAttributes::GetInstanceMemorySize() const
@@ -115,31 +124,34 @@ void UBTService_UpdateAttributes::BindToAttributes(UBehaviorTreeComponent& Owner
 	check(MyMemory);
 	
 	UBlackboardComponent* Blackboard = OwnerComp.GetBlackboardComponent();
-	if (IsValid(Blackboard))
+	const AAIController* BotController = OwnerComp.GetAIOwner();
+	if (IsValid(Blackboard) && IsValid(BotController))
 	{
-		const APawn* Pawn = OwnerComp.GetAIOwner()->GetPawn();
+		const APawn* Pawn = BotController->GetPawn();
 		UAbilitySystemComponent* AbilitySystemComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Pawn);
+		if (MyMemory->AbilitySystemComponent.Get() != AbilitySystemComponent)
+		{
+			UnbindFromAttributes(*MyMemory);
+			MyMemory->AbilitySystemComponent = AbilitySystemComponent;
+		}
 
 		if (IsValid(AbilitySystemComponent))
 		{
-			int32 AttributeCount = 0;
 			for (const FAttributeBlackboardMapping& Mapping : AttributeMappings)
 			{
 				if (AbilitySystemComponent->HasAttributeSetForAttribute(Mapping.Attribute))
 				{
 					const FGameplayAttribute Attribute = Mapping.Attribute;
-					FDelegateHandle Delegate = AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Attribute)
-						.AddUObject(this, &ThisClass::HandleAttributeChanged, Blackboard);
-
-					MyMemory->AttributeDelegateHandles.Add(Attribute, Delegate);
+					if (!MyMemory->AttributeDelegateHandles.Contains(Attribute))
+					{
+						const FDelegateHandle Delegate = AbilitySystemComponent->GetGameplayAttributeValueChangeDelegate(Attribute).AddUObject(this, &ThisClass::HandleAttributeChanged, Blackboard);
+						MyMemory->AttributeDelegateHandles.Add(Attribute, Delegate);
+					}
 				
 					const float AttributeValue = AbilitySystemComponent->GetNumericAttribute(Attribute);
 					Blackboard->SetValueAsFloat(Mapping.AttributeValueKey.SelectedKeyName, AttributeValue);
-					AttributeCount++;
 				}
 			}
-
-			bNotifyTick = AttributeCount != AttributeMappings.Num();
 		}
 	}
 }

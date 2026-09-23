@@ -38,14 +38,21 @@ void UBTTask_ActivateGameplayAbility::InitializeFromAsset(UBehaviorTree& Asset)
     }
 }
 
-void UBTTask_ActivateGameplayAbility::InitializeMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory,
-    EBTMemoryInit::Type InitType) const
+void UBTTask_ActivateGameplayAbility::InitializeMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, const EBTMemoryInit::Type InitType) const
 {
-    FExecuteGameplayAbilityMemory* MyMemory = CastInstanceNodeMemory<FExecuteGameplayAbilityMemory>(NodeMemory);
+    FExecuteGameplayAbilityMemory* MyMemory = InitializeNodeMemory<FExecuteGameplayAbilityMemory>(NodeMemory, InitType);
     check(MyMemory);
-	
-    MyMemory->LastTimeFinished = 0.f;
+
+    MyMemory->AbilityComponent.Reset();
     MyMemory->AbilityCallbackDelegateHandle.Reset();
+}
+
+void UBTTask_ActivateGameplayAbility::CleanupMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryClear::Type CleanupType) const
+{
+	FExecuteGameplayAbilityMemory* MyMemory = CastInstanceNodeMemory<FExecuteGameplayAbilityMemory>(NodeMemory);
+	check(MyMemory);
+	UnbindAbilityEnd(*MyMemory);
+	CleanupNodeMemory<FExecuteGameplayAbilityMemory>(NodeMemory, CleanupType);
 }
 
 EBTNodeResult::Type UBTTask_ActivateGameplayAbility::ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory)
@@ -61,24 +68,33 @@ EBTNodeResult::Type UBTTask_ActivateGameplayAbility::ExecuteTask(UBehaviorTreeCo
         UAbilitySystemComponent* AbilityComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(BotController->GetPawn());
         if (IsValid(AbilityComponent))
         {
+			TSubclassOf<UGameplayAbility> SelectedAbilityClass = AbilityClass;
+			MyMemory->AbilityComponent = AbilityComponent;
             switch(ActivationMode)
             {
-            case EAgentAbilityActivationMode::BlackboardClass:
+            	case EAgentAbilityActivationMode::BlackboardClass:
                 {
-                    AbilityClass = OwnerComp.GetBlackboardComponent()->GetValue<UBlackboardKeyType_Class>(AbilityClassKey.GetSelectedKeyID());
+					UBlackboardComponent* Blackboard = OwnerComp.GetBlackboardComponent();
+					SelectedAbilityClass = IsValid(Blackboard)
+						? Blackboard->GetValue<UBlackboardKeyType_Class>(AbilityClassKey.GetSelectedKeyID()) : nullptr;
                 }
-            case EAgentAbilityActivationMode::AbilityClass:
+				case EAgentAbilityActivationMode::AbilityClass:
                 {
+					if (!IsValid(SelectedAbilityClass))
+					{
+						break;
+					}
+
                     if (bWaitForAbilityToEnd)
                     {
                         MyMemory->AbilityCallbackDelegateHandle = AbilityComponent->OnAbilityEnded.AddUObject(
-                        	this, &ThisClass::OnAbilityEnded_Class, &OwnerComp);
+							this, &ThisClass::OnAbilityEnded_Class, &OwnerComp, SelectedAbilityClass);
                     }
                     
-                    bActivated = AbilityComponent->TryActivateAbilityByClass(AbilityClass);
+					bActivated = AbilityComponent->TryActivateAbilityByClass(SelectedAbilityClass);
                     break;
                 }
-            case EAgentAbilityActivationMode::GameplayTags:
+				case EAgentAbilityActivationMode::GameplayTags:
                 {
                     if (bWaitForAbilityToEnd)
                     {
@@ -100,9 +116,10 @@ EBTNodeResult::Type UBTTask_ActivateGameplayAbility::ExecuteTask(UBehaviorTreeCo
 }
 
 // ReSharper disable once CppMemberFunctionMayBeConst
-void UBTTask_ActivateGameplayAbility::OnAbilityEnded_Class(const FAbilityEndedData& Data, UBehaviorTreeComponent* OwnerComp)
+void UBTTask_ActivateGameplayAbility::OnAbilityEnded_Class(const FAbilityEndedData& Data, UBehaviorTreeComponent* OwnerComp,
+	const TSubclassOf<UGameplayAbility> SelectedAbilityClass)
 {
-    if (Data.AbilityThatEnded->IsA(AbilityClass))
+    if (IsValid(Data.AbilityThatEnded) && IsValid(SelectedAbilityClass) && Data.AbilityThatEnded->IsA(SelectedAbilityClass))
     {
         HandleFinishedAbility(Data, OwnerComp);
     }
@@ -111,6 +128,11 @@ void UBTTask_ActivateGameplayAbility::OnAbilityEnded_Class(const FAbilityEndedDa
 // ReSharper disable once CppMemberFunctionMayBeConst
 void UBTTask_ActivateGameplayAbility::OnAbilityEnded_Tags(const FAbilityEndedData& Data, UBehaviorTreeComponent* OwnerComp)
 {
+	if (!IsValid(Data.AbilityThatEnded))
+	{
+		return;
+	}
+
 	FGameplayTagContainer AbilityThatEndedTags;
 
 #if ENGINE_MINOR_VERSION < 5
@@ -145,20 +167,18 @@ void UBTTask_ActivateGameplayAbility::OnTaskFinished(UBehaviorTreeComponent& Own
 {
     FExecuteGameplayAbilityMemory* MyMemory = CastInstanceNodeMemory<FExecuteGameplayAbilityMemory>(NodeMemory);
     check(MyMemory);
+	UnbindAbilityEnd(*MyMemory);
+}
 
-    if (TaskResult != EBTNodeResult::InProgress && MyMemory->AbilityCallbackDelegateHandle.IsValid())
-    {
-        const AAIController* BotController = OwnerComp.GetAIOwner();
-        if (IsValid(BotController))
-        {
-            UAbilitySystemComponent* AbilityComponent = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(BotController->GetPawn());
-            if (IsValid(AbilityComponent))
-            {
-                AbilityComponent->OnAbilityEnded.Remove(MyMemory->AbilityCallbackDelegateHandle);
-                MyMemory->AbilityCallbackDelegateHandle.Reset();
-            }
-        }
-    }
+void UBTTask_ActivateGameplayAbility::UnbindAbilityEnd(FExecuteGameplayAbilityMemory& Memory)
+{
+	if (UAbilitySystemComponent* AbilityComponent = Memory.AbilityComponent.Get();
+		IsValid(AbilityComponent) && Memory.AbilityCallbackDelegateHandle.IsValid())
+	{
+		AbilityComponent->OnAbilityEnded.Remove(Memory.AbilityCallbackDelegateHandle);
+	}
+	Memory.AbilityCallbackDelegateHandle.Reset();
+	Memory.AbilityComponent.Reset();
 }
 
 uint16 UBTTask_ActivateGameplayAbility::GetInstanceMemorySize() const

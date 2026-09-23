@@ -12,9 +12,9 @@ class UGameplayAbility;
 
 struct FExecuteGameplayAbilityMemory
 {
-    /** The last time we finished our ability. */
-    float LastTimeFinished;
-	
+	/** ASC that owns the registered ability-end delegate. */
+	TWeakObjectPtr<UAbilitySystemComponent> AbilityComponent;
+
     /** Delegate handle for our ability execution. */
     FDelegateHandle AbilityCallbackDelegateHandle;
 };
@@ -60,6 +60,7 @@ protected:
 
     virtual void InitializeFromAsset(UBehaviorTree& Asset) override;
     virtual void InitializeMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryInit::Type InitType) const override;
+    virtual void CleanupMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryClear::Type CleanupType) const override;
     virtual EBTNodeResult::Type ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
     virtual void OnTaskFinished(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTNodeResult::Type TaskResult) override;
     virtual uint16 GetInstanceMemorySize() const override;
@@ -73,6 +74,7 @@ protected:
      */
     UFUNCTION()
     void HandleFinishedAbility(const FAbilityEndedData& Data, UBehaviorTreeComponent* OwnerComp) const;
+	static void UnbindAbilityEnd(FExecuteGameplayAbilityMemory& Memory);
     
     /**
      * Callback triggered when the ability has finished executing.
@@ -82,7 +84,7 @@ protected:
      * @param Data			    Information the ability that finished executing.
      * @param OwnerComp		    Behavior Tree component that owns this task.
      */
-    void OnAbilityEnded_Class(const FAbilityEndedData& Data, UBehaviorTreeComponent* OwnerComp);
+    void OnAbilityEnded_Class(const FAbilityEndedData& Data, UBehaviorTreeComponent* OwnerComp, TSubclassOf<UGameplayAbility> SelectedAbilityClass);
 
     /**
      * Callback triggered when the ability has finished executing.

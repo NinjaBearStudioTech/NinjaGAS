@@ -7,6 +7,8 @@
 #include "BehaviorTree/BTService.h"
 #include "BTService_UpdateAttributes.generated.h"
 
+class UAbilitySystemComponent;
+
 /**
  * Maps a Gameplay Attribute to the blackboard key used to store its value.
  */
@@ -31,6 +33,9 @@ struct FAttributeBlackboardMapping
  */
 struct FUpdateAttributesMemory
 {
+	/** ASC that owns the registered delegate handles. */
+	TWeakObjectPtr<UAbilitySystemComponent> AbilitySystemComponent;
+
 	/** Delegate handle for the attribute callback. */
 	TMap<FGameplayAttribute, FDelegateHandle> AttributeDelegateHandles;
 };
@@ -57,6 +62,7 @@ protected:
 	// -- Begin Service implementation
 	virtual void InitializeFromAsset(UBehaviorTree& Asset) override;
 	virtual void InitializeMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryInit::Type InitType) const override;
+	virtual void CleanupMemory(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, EBTMemoryClear::Type CleanupType) const override;
     virtual void OnBecomeRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
 	virtual void TickNode(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory, float DeltaSeconds) override;
 	virtual void OnCeaseRelevant(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
@@ -80,6 +86,7 @@ protected:
 	void ApplyBlackboardFiltersToMapping(FAttributeBlackboardMapping& Setup);
 
 	void BindToAttributes(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory);
+	static void UnbindFromAttributes(FUpdateAttributesMemory& Memory);
 
 #if WITH_EDITOR
 public:
