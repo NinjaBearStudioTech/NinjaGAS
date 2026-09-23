@@ -390,8 +390,6 @@ void UNinjaGASAbilitySystemComponent::SynchronizeRepAnimMontageInfo(const FGamep
 
 void UNinjaGASAbilitySystemComponent::PostAnimationEntryChange(FGameplayAbilityRepAnimMontageForMesh& Entry)
 {
-	FGameplayAbilityLocalAnimMontageForMesh& AnimMontageInfo = GetLocalAnimMontageInfoForMesh(Entry.Mesh);
-
 	const UWorld* World = GetWorld();
 	if (Entry.RepMontageInfo.bSkipPlayRate)
 	{
@@ -401,14 +399,16 @@ void UNinjaGASAbilitySystemComponent::PostAnimationEntryChange(FGameplayAbilityR
 	const bool bIsPlayingReplay = World && World->IsPlayingReplay();
 	const float MONTAGE_REP_POS_ERR_THRESH = bIsPlayingReplay ? CVarReplayMontageErrorThreshold.GetValueOnGameThread() : 0.1f;
 
-	UAnimInstance* AnimInstance = IsValid(Entry.Mesh) && Entry.Mesh->GetOwner() == AbilityActorInfo->AvatarActor ? Entry.Mesh->GetAnimInstance() : nullptr;
+	UAnimInstance* AnimInstance = AbilityActorInfo.IsValid() && IsValid(Entry.Mesh)
+		&& Entry.Mesh->GetOwner() == AbilityActorInfo->AvatarActor ? Entry.Mesh->GetAnimInstance() : nullptr;
 	if (AnimInstance == nullptr || !IsReadyForReplicatedMontageForMesh())
 	{
-		bPendingMontageRep = true;
+		Entry.bPendingMontageReplication = true;
+		UpdateShouldTick();
 		return;
 	}
-	
-	bPendingMontageRep = false;
+
+	FGameplayAbilityLocalAnimMontageForMesh& AnimMontageInfo = GetLocalAnimMontageInfoForMesh(Entry.Mesh);
 	if (!AbilityActorInfo->IsLocallyControlled())
 	{
 		static const auto CVar = IConsoleManager::Get().FindTConsoleVariableDataInt(TEXT("net.Montage.Debug"));
@@ -429,7 +429,8 @@ void UNinjaGASAbilitySystemComponent::PostAnimationEntryChange(FGameplayAbilityR
 
 		if (Entry.RepMontageInfo.Animation)
 		{
-			const bool bIsNewInstance = AnimMontageInfo.LocalMontageInfo.AnimMontage != Entry.RepMontageInfo.Animation || !Entry.IsSynchronized();
+			const bool bIsNewInstance = AnimMontageInfo.LocalMontageInfo.AnimMontage != Entry.RepMontageInfo.Animation
+				|| !Entry.IsSynchronized() || Entry.bPendingMontageReplication;
 			if (bIsNewInstance)
 			{
 				PlayMontageSimulatedForMesh(Entry.Mesh, Entry.RepMontageInfo.GetAnimMontage(), Entry.RepMontageInfo.PlayRate,
@@ -439,6 +440,8 @@ void UNinjaGASAbilitySystemComponent::PostAnimationEntryChange(FGameplayAbilityR
 			if (AnimMontageInfo.LocalMontageInfo.AnimMontage == nullptr)
 			{
 				ABILITY_LOG(Warning, TEXT("OnRep_ReplicatedAnimMontage: PlayMontageSimulated failed. Name: %s, AnimMontage: %s"), *GetNameSafe(this), *GetNameSafe(Entry.RepMontageInfo.GetAnimMontage()));
+				Entry.bPendingMontageReplication = true;
+				UpdateShouldTick();
 				return;
 			}
 
@@ -512,6 +515,9 @@ void UNinjaGASAbilitySystemComponent::PostAnimationEntryChange(FGameplayAbilityR
 			}
 		}
 	}
+
+	Entry.bPendingMontageReplication = false;
+	UpdateShouldTick();
 }
 
 FGameplayAbilityLocalAnimMontageForMesh& UNinjaGASAbilitySystemComponent::GetLocalAnimMontageInfoForMesh(USkeletalMeshComponent* InMesh)

@@ -348,10 +348,10 @@ public:
 protected:
 	
 	bool bSyncMeshAnimInfoWithLocalAnimInfo;
-	bool bPendingMontageRepForMesh;
 	
 	/** 
-	 * Data structure for montages that were instigated locally (everything if server, predictive if client. replicated if simulated proxy).
+	 * Data structure for montages that were instigated locally.
+	 * Everything if server, predictive if client. replicated if simulated proxy.
 	 * Will be max one element per skeletal mesh on the AvatarActor.
 	 */
 	UPROPERTY()

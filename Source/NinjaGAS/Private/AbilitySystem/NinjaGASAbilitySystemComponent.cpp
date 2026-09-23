@@ -20,7 +20,6 @@
 #include "Interfaces/BatchGameplayAbilityInterface.h"
 #include "Net/UnrealNetwork.h"
 #include "Types/FNinjaAbilityDefaultHandles.h"
-#include "Runtime/Launch/Resources/Version.h"
 
 UNinjaGASAbilitySystemComponent::UNinjaGASAbilitySystemComponent() 
 	: RepAnimMontageInfoForMeshes(this)
@@ -29,7 +28,6 @@ UNinjaGASAbilitySystemComponent::UNinjaGASAbilitySystemComponent()
 	SetIsReplicatedByDefault(bIsReplicated);
 
 	bWantsInitializeComponent = true;
-	bPendingMontageRepForMesh = false;
 	bEnableAbilityBatchRPC = true;
 	bResetStateWhenAvatarChanges = false;
 	bSyncMeshAnimInfoWithLocalAnimInfo = true;
@@ -120,7 +118,6 @@ void UNinjaGASAbilitySystemComponent::InitializeFromData(const UNinjaGASDataAsse
 	const TArray<FDefaultAttributeSet>& AttributeSets = AbilityData->DefaultAttributeSets;
 	InitializeAttributeSets(AttributeSets, OutHandles);
 
-	int32 TagCount = 0;
 	const bool bIsAuth = IsOwnerActorAuthoritative(); 
 
 	if (bIsAuth)
@@ -131,21 +128,11 @@ void UNinjaGASAbilitySystemComponent::InitializeFromData(const UNinjaGASDataAsse
 		const TArray<FDefaultGameplayAbility>& GameplayAbilities = AbilityData->DefaultGameplayAbilities;
 		InitializeGameplayAbilities(GameplayAbilities, OutHandles);
 
-		const FGameplayTagContainer& InitialGameplayTags = AbilityData->InitialGameplayTags; 
-		if (InitialGameplayTags.IsValid())
-		{
-			TagCount = InitialGameplayTags.Num();
-			#if (ENGINE_MAJOR_VERSION > 5) || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 7)
-			AddLooseGameplayTags(InitialGameplayTags);
-			#else
-			AddReplicatedLooseGameplayTags(InitialGameplayTags);
-			#endif
-		}
 	}
 
 	OutHandles.CurrentAbilitySetup = AbilityData;
-	UE_LOG(LogAbilitySystemComponent, Log, TEXT("Initialized ASC defaults on %s from %s: [ Permanent Attribute Sets: %d, Temporary Attribute Sets: %d, Effects: %d, Abilities: %d, Tags %d ]."),
-		bIsAuth ? TEXT("auth") : TEXT("client"), *GetNameSafe(OutHandles.CurrentAbilitySetup), OutHandles.PermanentAttributes.Num(), OutHandles.TemporaryAttributes.Num(), OutHandles.DefaultEffectHandles.Num(), OutHandles.DefaultAbilityHandles.Num(), TagCount);		
+	UE_LOG(LogAbilitySystemComponent, Log, TEXT("Initialized ASC defaults on %s from %s: [ Permanent Attribute Sets: %d, Temporary Attribute Sets: %d, Effects: %d, Abilities: %d ]."),
+		bIsAuth ? TEXT("auth") : TEXT("client"), *GetNameSafe(OutHandles.CurrentAbilitySetup), OutHandles.PermanentAttributes.Num(), OutHandles.TemporaryAttributes.Num(), OutHandles.DefaultEffectHandles.Num(), OutHandles.DefaultAbilityHandles.Num());
 }
 
 void UNinjaGASAbilitySystemComponent::InitializeAttributeSets(const TArray<FDefaultAttributeSet>& AttributeSets, FAbilityDefaultHandles& OutHandles)
@@ -419,6 +406,11 @@ bool UNinjaGASAbilitySystemComponent::GetShouldTick() const
 {
 	for (const FGameplayAbilityRepAnimMontageForMesh& RepMontageInfo : RepAnimMontageInfoForMeshes.Entries)
 	{
+		if (RepMontageInfo.bPendingMontageReplication)
+		{
+			return true;
+		}
+
 		const bool bHasReplicatedMontageInfoToUpdate = IsOwnerActorAuthoritative() && RepMontageInfo.RepMontageInfo.IsStopped == false;
 		if (bHasReplicatedMontageInfoToUpdate)
 		{
@@ -435,6 +427,16 @@ void UNinjaGASAbilitySystemComponent::TickComponent(float const DeltaTime, const
 		for (const FGameplayAbilityLocalAnimMontageForMesh& MontageInfo : LocalAnimMontageInfoForMeshes)
 		{
 			AnimMontage_UpdateReplicatedDataForMesh(MontageInfo.Mesh);
+		}
+	}
+	else
+	{
+		for (FGameplayAbilityRepAnimMontageForMesh& MontageInfo : RepAnimMontageInfoForMeshes.Entries)
+		{
+			if (MontageInfo.bPendingMontageReplication)
+			{
+				PostAnimationEntryChange(MontageInfo);
+			}
 		}
 	}
 	
@@ -480,7 +482,6 @@ void UNinjaGASAbilitySystemComponent::DeferredSetBaseAttributeValueFromReplicati
 
 void UNinjaGASAbilitySystemComponent::ClearDefaults(FAbilityDefaultHandles& Handles, const bool bRemovePermanentAttributes)
 {
-	int32 TagCount = 0;
 	int32 AbilityHandleCount = 0;
 	int32 EffectHandleCount = 0;
 	int32 PermanentAttributeSetCount = 0;
@@ -489,22 +490,6 @@ void UNinjaGASAbilitySystemComponent::ClearDefaults(FAbilityDefaultHandles& Hand
 	const bool bIsAuth = IsOwnerActorAuthoritative(); 
 	if (bIsAuth)
 	{
-		FGameplayTagContainer InitialGameplayTags = FGameplayTagContainer::EmptyContainer;  
-		if (IsValid(Handles.CurrentAbilitySetup))
-		{
-			InitialGameplayTags = Handles.CurrentAbilitySetup->InitialGameplayTags;
-			if (InitialGameplayTags.IsValid())
-			{
-				TagCount = InitialGameplayTags.Num();
-
-				#if (ENGINE_MAJOR_VERSION > 5) || (ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 7)
-				RemoveLooseGameplayTags(InitialGameplayTags);
-				#else
-				RemoveReplicatedLooseGameplayTags(InitialGameplayTags);
-				#endif
-			}	
-		}
-	
 		for (auto It(Handles.DefaultAbilityHandles.CreateIterator()); It; ++It)
 		{
 			const FGameplayAbilitySpecHandle& Handle = *It;
@@ -548,6 +533,6 @@ void UNinjaGASAbilitySystemComponent::ClearDefaults(FAbilityDefaultHandles& Hand
 
 	Handles.CurrentAbilitySetup = nullptr;
 
-	UE_LOG(LogAbilitySystemComponent, Log, TEXT("Cleared Gameplay Elements on %s for %s: [ Permanent Attribute Sets: %d, Temporary Attribute Sets: %d, Effects: %d, Abilities: %d, Tags: %d ]."),
-		bIsAuth ? TEXT("auth") : TEXT("client"), *GetNameSafe(GetAvatarActor()), PermanentAttributeSetCount, TemporaryAttributeSetCount, EffectHandleCount, AbilityHandleCount, TagCount);
+	UE_LOG(LogAbilitySystemComponent, Log, TEXT("Cleared Gameplay Elements on %s for %s: [ Permanent Attribute Sets: %d, Temporary Attribute Sets: %d, Effects: %d, Abilities: %d ]."),
+		bIsAuth ? TEXT("auth") : TEXT("client"), *GetNameSafe(GetAvatarActor()), PermanentAttributeSetCount, TemporaryAttributeSetCount, EffectHandleCount, AbilityHandleCount);
 }

@@ -81,6 +81,10 @@ struct NINJAGAS_API FGameplayAbilityRepAnimMontageForMesh : public FFastArraySer
 	
 	UPROPERTY(NotReplicated)
 	uint8 LastAnimationReplicationId = 0;
+
+	/** Retries this entry when its mesh or animation instance becomes ready. */
+	UPROPERTY(NotReplicated)
+	bool bPendingMontageReplication = false;
 	
 	FGameplayAbilityRepAnimMontageForMesh(USkeletalMeshComponent* InMesh = nullptr)
 		: Mesh(InMesh)
